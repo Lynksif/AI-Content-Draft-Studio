@@ -6,7 +6,7 @@
 set -euo pipefail
 
 PLUGIN="ai-content-draft-studio"
-ROOTS="${AICDS_SEARCH_ROOTS:-$HOME /opt /srv /app /usr/local /var/lib /data}"
+ROOTS="${AICDS_SEARCH_ROOTS:-$HOME /home /opt /srv /app /usr/local /var/lib /data}"
 SRC="${1:-}"
 [[ -n "$SRC" ]] || { echo "Cách dùng: bash update-server.sh <file.zip | https://...> hoặc --check" >&2; exit 2; }
 command -v node >/dev/null || { echo "❌ Không thấy node trên máy chủ." >&2; exit 1; }
@@ -45,17 +45,31 @@ i=0
 for d in "${found[@]}"; do
   i=$((i + 1)); cp -a "$d" "$backup/$i"; printf '%s\t%s\n' "$i" "$d" >> "$backup/paths.tsv"
 done
-skill="$HOME/.claude/skills/aicds-seo-writer"
-[[ -d "$skill" ]] && cp -a "$skill" "$backup/skill"
+# Skill Claude Code của các tài khoản mà người chạy script ghi được (chạy bằng sudo thì gồm cả tài khoản của Hub).
+skills=()
+for h in "$HOME" ${AICDS_SKILL_HOMES:-/home/*}; do
+  k="$h/.claude/skills/aicds-seo-writer"
+  [[ -d "$k" && ! -L "$k" && -w "$k" && -w "$(dirname "$k")" && " ${skills[*]-} " != *" $k "* ]] && skills+=("$k")
+done
+i=0
+for k in ${skills[@]+"${skills[@]}"}; do i=$((i + 1)); cp -a "$k" "$backup/skill-$i"; printf 'skill-%s\t%s\n' "$i" "$k" >> "$backup/paths.tsv"; done
+
+# Giữ nguyên chủ sở hữu và quyền của bản cũ, để Hub vẫn đọc được khi chạy bằng sudo.
+put() { # nguồn, đích
+  rm -rf "$2.new"; cp -R "$1" "$2.new"
+  if [[ "$(id -u)" == 0 && -e "$2" ]]; then chown -R "$(stat -c '%u:%g' "$2")" "$2.new"; fi
+  if [[ -e "$2" ]]; then find "$2.new" -type d -exec chmod "$(stat -c %a "$2")" {} +; fi
+  chmod -R u+rwX,go+rX "$2.new"
+  rm -rf "${2:?}"; mv "$2.new" "$2"
+}
 
 for d in "${found[@]}"; do
   for part in server bin skills .codex-plugin; do
-    rm -rf "$d/$part.new"; cp -R "$new/$part" "$d/$part.new"
-    rm -rf "${d:?}/$part"; mv "$d/$part.new" "$d/$part"
+    put "$new/$part" "$d/$part"
   done
   echo "✅ $d → v$(version_of "$d")"
 done
-if [[ -d "$skill" ]]; then rm -rf "$skill"; cp -R "$new/skills/aicds-seo-writer" "$skill"; echo "✅ Skill Claude Code → v$ver"; fi
+for k in ${skills[@]+"${skills[@]}"}; do put "$new/skills/aicds-seo-writer" "$k"; echo "✅ Skill $k → v$ver"; done
 
 # Hỏi thẳng MCP vừa cập nhật xem có công cụ mới chưa (không gọi tới website nào).
 for d in "${found[@]}"; do
